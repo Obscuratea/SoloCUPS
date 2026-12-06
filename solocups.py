@@ -455,31 +455,39 @@ def run_async(fn, callback):
 
 
 # --- Themes -----------------------------------------------------------------
-# SoloCUPS wears the Obscura look: sharp corners, hairline borders, warm ink on
-# near-black (or the reverse), and the accent colour picked in System Settings.
-# Every colour in the app comes from T, a table of roles that palette() builds
-# from the tokens below.
-#   bg / surface / card / field   are the backgrounds
-#   primary, tonal, container     are the accent, its quiet variant and its badge
-#   ok_*, bad_*, alert_*          are status chips and stay readable in any theme
+# The Vox look in SoloCUPS colours: rounded cards with a soft shadow, gradient fills,
+# a rail down the left. Every colour in the app comes from T, a table of roles that
+# palette() builds from one theme's tokens below.
+#   bg / card / field / rail       are the backgrounds
+#   primary, tonal, container      are the accent, its quiet variant and its badge
+#   ok_*, bad_*, alert_*           are status chips and stay readable in any theme
 
 APP_NAME = "SoloCUPS"
+VERSION = "2.1.0"
 DEFAULT_ACCENT = "#ef3b47"   # the red of the SoloCUPS cup
 DEFAULT_ACCENT2 = "#b81d2e"  # the deep end of the cup's gradient
 
 TOKENS = {
-    # Near-black with soft greys; the accent is the cup's red gradient (or a wallpaper colour).
-    "dark": {"bg": "#0c0c0f", "raised": "#16161b", "field": "#101013", "ink": "#f3f3f5",
-             "ok": "#5fd18b", "warn": "#f5b45c", "bad": "#ff8a80"},
-    "light": {"bg": "#f1f0f0", "raised": "#ffffff", "field": "#f7f6f6", "ink": "#18181c",
+    # Near-black with a faint warm red tint; the cup's red gradient.
+    "night": {"dark": True, "bg": "#100a0c", "raised": "#1b1215", "field": "#140d10", "rail": "#0c0709",
+              "ink": "#f6eef0", "accent": DEFAULT_ACCENT, "accent2": DEFAULT_ACCENT2,
+              "ok": "#5fd18b", "warn": "#f5b45c", "bad": "#ff8a80"},
+    # Warm off-white with white cards; the red a little deeper so it reads on white.
+    "light": {"dark": False, "bg": "#f6f2f2", "raised": "#ffffff", "field": "#fbf8f8", "rail": "#efe9e9",
+              "ink": "#1d1517", "accent": "#e8323f", "accent2": "#a81628",
               "ok": "#0d7a4a", "warn": "#a85a00", "bad": "#c0182a"},
+    # Vox's Gold: near black with warm gold fills.
+    "gold": {"dark": True, "bg": "#0d0c09", "raised": "#17150f", "field": "#110f0b", "rail": "#090806",
+             "ink": "#f6f1e4", "accent": "#f7d478", "accent2": "#c98a2b",
+             "ok": "#5fd18b", "warn": "#f5b45c", "bad": "#ff8a80"},
 }
 
 THEMES = {
-    "system": {"label": "Match system", "hint": "Follows Plasma's light or dark mode"},
-    "default": {"label": "Default", "hint": "Black and grey with the cup's red gradient"},
-    "light": {"label": "Light", "hint": "Soft grey and white with the same red"},
-    "wallpaper": {"label": "Wallpaper", "hint": "Dark, with its colour taken from your wallpaper"},
+    "system": {"label": "Match system", "hint": "Night or Light, following your desktop's dark mode"},
+    "night": {"label": "Night", "hint": "Near black with the cup's red"},
+    "light": {"label": "Light", "hint": "Warm white with the same red"},
+    "gold": {"label": "Gold", "hint": "Near black with warm gold"},
+    "wallpaper": {"label": "Wallpaper", "hint": "Night, with its colour taken from your wallpaper"},
 }
 
 def mix(a, b, t):
@@ -589,35 +597,39 @@ def wallpaper_colors():
     return result
 
 
-def palette(variant, accent, accent2, tint=0.0):
-    k = TOKENS[variant]
-    dark = variant == "dark"
+def palette(key, accent=None, accent2=None, tint=0.0):
+    k = TOKENS[key]
+    dark = k["dark"]
+    accent = accent or k["accent"]
+    accent2 = accent2 or k["accent2"]
     ink = k["ink"]
     bg = mix(k["bg"], accent, tint)
     raised = mix(k["raised"], accent, tint * 1.5)
     field = mix(k["field"], accent, tint)
     line = mix(bg, ink, 0.10)
-    box = mix(raised, ink, 0.08)
+    box = mix(raised, ink, 0.07)
     # Accent as text: lifted on dark, deepened on light, so it stays readable.
     accent_text = mix(accent, "#ffffff", 0.3) if dark else mix(accent, "#000000", 0.3)
     on_accent = "#ffffff" if contrast("#ffffff", accent) >= 3.3 else "#101014"
     return {
         "bg": bg, "border": line, "panel": bg, "ember": accent_text,
         "surface": raised, "card": raised, "card_border": box, "field": field,
+        "rail": mix(k["rail"], accent, tint), "statusbar": mix(k["rail"], accent, tint),
+        "shadow": "#000000" if dark else mix("#000000", accent, 0.35),
         "primary": accent, "primary2": accent2,
         "primary_hover": mix(accent, "#ffffff", 0.14), "primary2_hover": mix(accent2, "#ffffff", 0.14),
         "primary_pressed": mix(accent, bg, 0.2), "primary2_pressed": mix(accent2, bg, 0.2),
         "on_primary": on_accent, "focus": accent, "accent_text": accent_text,
-        "tonal": mix(bg, ink, 0.09), "tonal_hover": mix(bg, ink, 0.14),
-        "tonal_pressed": mix(bg, ink, 0.2), "on_tonal": ink,
-        "container": mix(raised, accent, 0.26 if dark else 0.16), "on_container": accent_text,
-        "error": k["bad"], "text": ink, "text2": mix(bg, ink, 0.78), "muted": mix(bg, ink, 0.6),
+        "tonal": mix(raised, ink, 0.08), "tonal_hover": mix(raised, ink, 0.13),
+        "tonal_pressed": mix(raised, ink, 0.19), "on_tonal": ink,
+        "container": mix(raised, accent, 0.22 if dark else 0.12), "on_container": accent_text,
+        "error": k["bad"], "text": ink, "text2": mix(bg, ink, 0.78), "muted": mix(bg, ink, 0.62),
         "placeholder": mix(bg, ink, 0.42), "outline": mix(bg, ink, 0.22), "outline_var": line,
         "tab_hover": mix(bg, ink, 0.06), "scroll_hover": mix(bg, ink, 0.45),
         "snack_bg": ink, "snack_fg": bg,
-        "ok_fg": k["ok"], "ok_bg": mix(bg, k["ok"], 0.12),
-        "bad_fg": k["warn"], "bad_bg": mix(bg, k["warn"], 0.12),
-        "alert_fg": k["bad"], "alert_bg": mix(bg, k["bad"], 0.14),
+        "ok_fg": k["ok"], "ok_bg": mix(raised, k["ok"], 0.13),
+        "bad_fg": k["warn"], "bad_bg": mix(raised, k["warn"], 0.13),
+        "alert_fg": k["bad"], "alert_bg": mix(raised, k["bad"], 0.14),
         "disabled_icon": mix(bg, ink, 0.3),
     }
 
@@ -626,11 +638,10 @@ def resolve(name):
     """The colour table a theme setting stands for right now."""
     if name == "wallpaper":
         accent, accent2 = wallpaper_colors()
-        return palette("dark", accent, accent2, tint=0.07)
-    variant = system_variant() if name == "system" else name
-    if variant == "default":
-        variant = "dark"
-    return palette(variant, DEFAULT_ACCENT, DEFAULT_ACCENT2)
+        return palette("night", accent, accent2, tint=0.05)
+    if name == "system":
+        name = "night" if system_variant() == "dark" else "light"
+    return palette(name if name in TOKENS else "night")
 
 
 # The active theme's colours. Updated in place by set_theme(), so any code
@@ -663,7 +674,8 @@ def load_settings():
         with open(path) as f:
             saved = json.load(f)
         if isinstance(saved, dict):
-            theme = {"dark": "default"}.get(saved.get("theme"), saved.get("theme"))  # Diamond became Default
+            # Default (and Diamond before it) became Night in 2.1.
+            theme = {"dark": "night", "default": "night"}.get(saved.get("theme"), saved.get("theme"))
             if theme in THEMES:  # the old colour themes fall back to "system"
                 SETTINGS["theme"] = theme
             if saved.get("refresh_secs") in [c[0] for c in REFRESH_CHOICES]:
@@ -1826,7 +1838,7 @@ class ThemeCard(QAbstractButton):
         self.key = key
         self.selected = selected
         self.label = THEMES[key]["label"]
-        keys = ("default", "light") if key == "system" else (key,)
+        keys = ("night", "light") if key == "system" else (key,)
         self.looks = [{k: QColor(v) for k, v in resolve(name).items()} for name in keys]
         self.setFixedHeight(128)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -1904,8 +1916,8 @@ class SettingsPage(ScrollPage):
 
         title = QLabel("Appearance")
         title.setObjectName("h2")
-        hint = QLabel("Default is black and grey with the cup's red. Wallpaper takes its colour "
-                      "from your desktop picture and follows it when it changes.")
+        hint = QLabel("Wallpaper takes its colour from your desktop picture and follows it "
+                      "when it changes.")
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         self.v.addWidget(title)
@@ -1916,7 +1928,7 @@ class SettingsPage(ScrollPage):
         for i, key in enumerate(THEMES):
             card = ThemeCard(key, key == SETTINGS["theme"])
             card.clicked.connect(lambda _=False, k=key: self.app.change_theme(k))
-            grid.addWidget(card, 0, i)
+            grid.addWidget(card, i // 3, i % 3)
         self.v.addLayout(grid)
         self.v.addSpacing(14)
 

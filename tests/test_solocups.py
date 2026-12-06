@@ -99,5 +99,45 @@ class CupsCheckTests(QtCase):
         self.assertIsNone(w.cups_on)
 
 
+class ThemeTests(QtCase):
+    def tearDown(self):
+        solocups.set_theme("system")
+
+    def load(self, saved):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            with open(path, "w") as f:
+                json.dump(saved, f)
+            with mock.patch.object(solocups, "CONFIG_PATH", path):
+                solocups.load_settings()
+        return solocups.SETTINGS["theme"]
+
+    def test_old_default_theme_loads_as_night(self):
+        self.assertEqual(self.load({"theme": "default"}), "night")
+        self.assertEqual(self.load({"theme": "dark"}), "night")
+
+    def test_theme_list(self):
+        self.assertEqual(list(solocups.THEMES), ["system", "night", "light", "gold", "wallpaper"])
+
+    def test_every_theme_resolves(self):
+        for key in solocups.THEMES:
+            t = solocups.resolve(key)
+            for role in ("rail", "shadow", "statusbar", "primary", "text"):
+                self.assertIn(role, t, f"{key} has no {role}")
+
+    def test_text_contrast(self):
+        for key in ("night", "light", "gold"):
+            t = solocups.resolve(key)
+            self.assertGreaterEqual(solocups.contrast(t["text"], t["bg"]), 7, key)
+            self.assertGreaterEqual(solocups.contrast(t["muted"], t["card"]), 4.5, key)
+            self.assertGreaterEqual(solocups.contrast(t["accent_text"], t["card"]), 4.5, key)
+
+    def test_gold_uses_vox_colors(self):
+        t = solocups.resolve("gold")
+        self.assertEqual((t["primary"], t["primary2"], t["bg"]), ("#f7d478", "#c98a2b", "#0d0c09"))
+
+
 if __name__ == "__main__":
     unittest.main()
