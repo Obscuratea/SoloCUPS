@@ -65,6 +65,7 @@ class QtCase(unittest.TestCase):
         solocups._bridge = solocups._bridge or solocups.Bridge()
         if not solocups.T:
             solocups.set_theme("system")
+        cls.app.setStyleSheet(solocups.build_qss())  # sizes depend on it (padding, fonts)
 
 
 class RefreshTests(QtCase):
@@ -169,14 +170,35 @@ class NarrowTests(QtCase):
         return w
 
     def test_printers_page_fits(self):
-        w = self.shown(0, PRINTERS)
-        self.assertLessEqual(w.printers_page.widget().minimumSizeHint().width(), 480)
-        w.close()
+        need, have = self.page_fits(600, PRINTERS)
+        self.assertLessEqual(need, have)
 
     def test_queue_page_fits(self):
         w = self.shown(1, QUEUE)
         self.assertLessEqual(w.queue_page.widget().minimumSizeHint().width(), 480)
         w.close()
+
+    def page_fits(self, width, data, tab=0):
+        w = self.shown(tab, data)
+        w.resize(width, 600)
+        for _ in range(5):
+            self.app.processEvents()
+        page = w.stack.widget(tab)
+        need, have = page.widget().width(), page.viewport().width()  # wider body = cut off
+        w.close()
+        return need, have
+
+    def test_printers_page_fits_mid_width(self):
+        for width in (820, 860, 900):
+            need, have = self.page_fits(width, PRINTERS)
+            self.assertLessEqual(need, have, f"window {width}")
+
+    def test_long_printer_name_fits(self):
+        data = {"error": None, "printers": [dict(PRINTERS["printers"][1],
+                                                 name="HP_LaserJet_Pro_MFP_M428fdw_7A3B2C")]}
+        for width in (600, 680):
+            need, have = self.page_fits(width, data)
+            self.assertLessEqual(need, have, f"window {width}")
 
     def test_job_title_visible(self):
         w = self.shown(1, QUEUE)
@@ -241,6 +263,25 @@ class StatusTests(QtCase):
         self.app.processEvents()
         self.assertTrue(w.status_main.text().startswith("CUPS running"))
         w.close()
+
+    def test_queue_says_cups_off(self):
+        w = window()
+        w._cups_checked({"on": False, "web": False})
+        w.queue_page.invalidate()
+        with mock.patch.object(solocups, "run_async", lambda fn, cb: cb(QUEUE | {"jobs": []})):
+            w.show_tab(1)
+        texts = [l.text() for l in w.queue_page.findChildren(solocups.QLabel)]
+        self.assertIn("CUPS is off", texts)
+        self.assertNotIn("Nothing is printing", texts)
+
+    def test_empty_printers_page_points_at_rail(self):
+        w = window()
+        w.printers_page.invalidate()
+        with mock.patch.object(solocups, "run_async", lambda fn, cb: cb({"error": None, "printers": []})):
+            w.show_tab(0)
+        texts = " ".join(l.text() for l in w.printers_page.findChildren(solocups.QLabel))
+        self.assertNotIn("tab", texts)
+        self.assertIn("Add on the left", texts)
 
     def test_cups_off_hides_stale_counts(self):
         w = window()

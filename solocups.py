@@ -1339,6 +1339,17 @@ class ElidedLabel(QLabel):
         self.setToolTip(text)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
+    def sizeHint(self):
+        hint = super().sizeHint()
+        m = self.contentsMargins()
+        hint.setWidth(self.fontMetrics().horizontalAdvance(self._full) + m.left() + m.right() + 2)
+        return hint
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(min(self.sizeHint().width(), 60))
+        return hint
+
     def set_full(self, text):
         """Change the text; it's shortened to fit the label's current width."""
         self._full = text
@@ -1470,8 +1481,10 @@ class PrinterCard(Card):
         info.setSpacing(4)
         row = QHBoxLayout()
         row.setSpacing(8)
-        title = QLabel(name.replace("_", " "))
+        title = ElidedLabel(name.replace("_", " "))
         title.setObjectName("cardTitle")
+        # Full width when there's room, shortened when there isn't (long driverless names).
+        title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         row.addWidget(title)
         fg, bg = self.state_colors(p["state"])
         row.addWidget(chip(p["state"], fg, bg))
@@ -1526,8 +1539,11 @@ class PrinterCard(Card):
         actions.addStretch()
         actions.addWidget(button("Remove", "danger", lambda: app.remove_printer(name), 36, "trash-2"))
         v.addLayout(actions)
+        self.narrow = False
+        self.wide = self.minimumSizeHint().width()  # what the card needs with full button text
 
     def set_narrow(self, narrow):
+        self.narrow = narrow
         for b in self.tools:
             set_icon_only(b, narrow)
         # Narrow windows also let the buttons start under the badge.
@@ -1542,15 +1558,20 @@ class PrintersPage(ScrollPage):
         super().__init__()
         self.app = app
 
-    NARROW = 720  # below this the card buttons show only their icons
-
     def refresh(self):
         self.start(get_printers, self._render)
 
     def _fit(self):
-        narrow = self.viewport().width() < self.NARROW
-        for card in self.findChildren(PrinterCard):
-            card.set_narrow(narrow)
+        """Card buttons show only their icons when their full text wouldn't fit."""
+        cards = self.findChildren(PrinterCard)
+        if not cards:
+            return
+        m = self.v.contentsMargins()
+        room = self.viewport().width() - m.left() - m.right()
+        narrow = room < max(c.wide for c in cards)
+        if narrow != cards[0].narrow:
+            for card in cards:
+                card.set_narrow(narrow)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1568,8 +1589,7 @@ class PrintersPage(ScrollPage):
         elif not res["printers"]:
             self.v.addWidget(EmptyCard(
                 "No Printers Added Yet",
-                "Click the 'Add Printer' tab above to automatically scan "
-                "for your USB or Wi-Fi printer.",
+                "Click Add on the left to find your USB or Wi-Fi printer.",
                 "Add Printer", self.app.go_add))
         else:
             n = len(res["printers"])
@@ -1590,9 +1610,15 @@ class QueuePage(ScrollPage):
     def _render(self, q):
         if isinstance(q, Exception):
             q = {"jobs": [], "history": [], "keep": False}
-        if self.unchanged(q):
+        off = self.app.cups_on is False
+        if self.unchanged((q, off)):
             return
         clear(self.v)
+        if off:
+            self.v.addLayout(section("Queue", "CUPS is off"))
+            self.v.addWidget(EmptyCard("CUPS is off", "Turn it on with the switch at the top right "
+                                                      "to see your print jobs."))
+            return
         jobs = q["jobs"]
         self.app.set_job_count(len(jobs))
         self.v.addLayout(section("Queue", f"{len(jobs)} printing" if jobs else "nothing printing"))
