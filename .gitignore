@@ -5,3 +5,7 @@ packaging/src/
 packaging/*.pkg.tar.*
 Future Features Ideas for SoloCUPS.txt
 .superpowers/
+src/
+pkg/
+*.pkg.tar.*
+*.tar.gz

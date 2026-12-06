@@ -1,6 +1,6 @@
 # Maintainer: Obscuratea
 pkgname=solocups
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
 pkgdesc='Simple, zero-headache printer manager for CUPS'
 arch=('any')
@@ -10,8 +10,11 @@ depends=('python' 'python-pyqt6' 'cups' 'polkit')
 optdepends=('avahi: find Wi-Fi printers'
             'nss-mdns: find Wi-Fi printers'
             'ipp-usb: driverless USB printers')
+provides=('solocup')
+conflicts=('solocup')
+replaces=('solocup')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('SKIP')  # fill in with updpkgsums once the v2.1.0 tag is pushed
 
 package() {
   cd "SoloCUPS-$pkgver"

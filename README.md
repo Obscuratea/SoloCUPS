@@ -7,10 +7,10 @@ A simple, zero-headache printer manager for Linux. SoloCUPS is a friendly front 
 ## Features
 
 - **My Printers**: status at a glance, test page, print a file, options, set default, remove
-- **Print Queue**: see and cancel jobs
+- **Print Queue**: see, hold, cancel and reprint jobs
 - **Add Printer**: finds Wi-Fi/network and USB printers automatically, or type an address like `ipp://192.168.1.50/ipp/print`
 - **CUPS on/off switch** and a shortcut to the CUPS web interface
-- Dark theme that follows your desktop's accent colour
+- Themes: Night, Light, Gold, Match system (follows your desktop's dark mode) and Wallpaper (takes its colour from your desktop picture)
 
 It uses CUPS's own command-line tools, so there's nothing extra to set up beyond PyQt6. Admin actions ask for your password through polkit.
 

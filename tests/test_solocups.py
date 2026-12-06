@@ -32,6 +32,31 @@ class RunTests(unittest.TestCase):
         self.assertEqual(second.kwargs["env"]["LC_ALL"], "C.UTF-8")
 
 
+class TestPageTests(unittest.TestCase):
+    def test_fallback_test_page_removed(self):
+        sent = []
+        real_exists = os.path.exists
+
+        def fake_run(cmd, **_kw):
+            sent.append(cmd[-1])
+            self.assertTrue(real_exists(cmd[-1]))  # still there while printing
+            return done()
+        with mock.patch.object(solocups.os.path, "exists",
+                               side_effect=lambda p: False if p.startswith("/usr/share/cups") else real_exists(p)), \
+                mock.patch.object(solocups, "run", side_effect=fake_run):
+            r = solocups.send_test_page("HP")
+        self.assertEqual(r.returncode, 0)
+        self.assertFalse(real_exists(sent[0]))
+
+    def test_cups_test_page_kept(self):
+        with mock.patch.object(solocups, "test_page_path", return_value="/usr/share/cups/data/testprint"), \
+                mock.patch.object(solocups, "run", return_value=done()) as r, \
+                mock.patch.object(solocups.os, "remove") as rm:
+            solocups.send_test_page("HP")
+        self.assertEqual(r.call_args.args[0], ["lp", "-d", "HP", "/usr/share/cups/data/testprint"])
+        rm.assert_not_called()
+
+
 class QtCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

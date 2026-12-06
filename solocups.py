@@ -442,6 +442,20 @@ def test_page_path():
     return path
 
 
+def send_test_page(name):
+    """Print a test page. lp hands the file's contents to CUPS, so a page we wrote ourselves
+    can be deleted as soon as lp returns."""
+    path = test_page_path()
+    try:
+        return run(["lp", "-d", name, path])
+    finally:
+        if path.startswith(tempfile.gettempdir()):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 # --- Threading helper -------------------------------------------------------
 
 class Bridge(QObject):
@@ -2711,7 +2725,7 @@ class MainWindow(QFrame):
         run_async(cmd if callable(cmd) else lambda: run(cmd, admin=admin), done)
 
     def print_test(self, name):
-        self.do(["lp", "-d", name, test_page_path()], f"Test page sent to {name}.")
+        self.do(lambda: send_test_page(name), f"Test page sent to {name.replace('_', ' ')}.")
 
     def print_file(self, name, paths=None):
         """Open the print dialog; paths come from a drag-and-drop, if any."""
