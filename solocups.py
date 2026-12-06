@@ -185,13 +185,32 @@ def cupsctl_value(out, key):
 
 
 def cups_state():
-    """Is CUPS running, and is its web interface switched on?"""
+    """Is CUPS running, is its web interface switched on, and how many jobs are waiting?"""
     on = cups_active()
-    web = False
+    web, jobs = False, None
     if on:
         value = cupsctl_value(run(["cupsctl"], timeout=8).stdout, "WebInterface")
         web = (value or "").lower() in ("yes", "true", "on", "1")
-    return {"on": on, "web": web}
+        jobs = len(parse_jobs(run(["lpstat", "-o"], timeout=8).stdout))
+    return {"on": on, "web": web, "jobs": jobs}
+
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def status_text(cups_on, printers, jobs):
+    """The status bar's text: whether CUPS runs, and how many printers and jobs it has."""
+    if cups_on is None:
+        return "Checking…"
+    if not cups_on:
+        return "CUPS is off"
+    parts = ["CUPS running"]
+    if printers is not None:
+        parts.append(plural(printers, "printer"))
+    if jobs is not None:
+        parts.append(plural(jobs, "job"))
+    return " · ".join(parts)
 
 
 def cups_active():
@@ -721,6 +740,8 @@ QLabel#muted { color: @muted@; }
 QLabel#eyebrow { color: @muted@; font-size: 11px; font-weight: 600; }
 QLabel#section { color: @text@; font-size: 11px; font-weight: 650; }
 QFrame#rail { border: none; }
+QFrame#statusbar { background: @statusbar@; border: none; border-top: 1px solid @border@; }
+QLabel#statusText { color: @muted@; font-size: 12px; }
 QLabel#snack { background: @snack_bg@; color: @snack_fg@; padding: 7px 14px; border-radius: 14px; font-size: 12px; }
 
 /* Buttons: gradient accent (default), soft grey, text, danger, tab pill */
@@ -1304,11 +1325,21 @@ class ElidedLabel(QLabel):
         self.setToolTip(text)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
+    def set_full(self, text):
+        """Change the text; it's shortened to fit the label's current width."""
+        self._full = text
+        self._fit()
+
+    def _fit(self):
+        if not self.isVisible():
+            self.setText(self._full)  # not laid out yet; resizeEvent shortens it once it is
+            return
+        self.setText(self.fontMetrics().elidedText(
+            self._full, Qt.TextElideMode.ElideRight, max(self.width(), 20)))
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        shown = self.fontMetrics().elidedText(
-            self._full, Qt.TextElideMode.ElideRight, max(self.width(), 20))
-        self.setText(shown)
+        self._fit()
 
 
 class EmptyCard(Card):
@@ -1517,6 +1548,7 @@ class PrintersPage(ScrollPage):
         if self.unchanged(res):
             return
         clear(self.v)
+        self.app.set_printer_count(None if res["error"] else len(res["printers"]))
         if res["error"]:
             self.v.addWidget(EmptyCard("Can't reach CUPS", res["error"]))
         elif not res["printers"]:
@@ -1548,6 +1580,7 @@ class QueuePage(ScrollPage):
             return
         clear(self.v)
         jobs = q["jobs"]
+        self.app.set_job_count(len(jobs))
         self.v.addLayout(section("Queue", f"{len(jobs)} printing" if jobs else "nothing printing"))
         if not jobs:
             self.v.addWidget(EmptyCard(
@@ -1877,9 +1910,8 @@ class PrintDialog(QDialog):
             text = os.path.basename(self.paths[0])
         else:
             text = f"{len(self.paths)} files"
-        self.file_label._full = text
         self.file_label.setToolTip("\n".join(self.paths))
-        self.file_label.setText(text)
+        self.file_label.set_full(text)
 
     def browse(self):
         files, _ = QFileDialog.getOpenFileNames(self, "Choose files to print")
@@ -2398,10 +2430,6 @@ class MainWindow(QFrame):
         title.setObjectName("title")
         hh.addWidget(title)
         hh.addStretch(1)
-        self.status = QLabel("")
-        self.status.setObjectName("snack")
-        self.status.hide()
-        hh.addWidget(self.status)
 
         self.web_on = False
         self.web_btn = icon_button("globe", "Open the CUPS web interface", self.open_web, 38)
@@ -2441,6 +2469,29 @@ class MainWindow(QFrame):
         pv.addWidget(self.stack)
         v.addWidget(panel, 1)
 
+        # Status bar along the bottom, like Vox: CUPS state and counts, or a short message.
+        bar = QFrame()
+        bar.setObjectName("statusbar")
+        bar.setFixedHeight(30)
+        bh = QHBoxLayout(bar)
+        bh.setContentsMargins(14, 0, 14, 0)
+        bh.setSpacing(8)
+        self.status_dot = QLabel()
+        self.status_dot.setFixedSize(8, 8)
+        bh.addWidget(self.status_dot)
+        self.status_main = ElidedLabel("")
+        self.status_main.setObjectName("statusText")
+        bh.addWidget(self.status_main, 1)
+        self.status_version = QLabel(f"{APP_NAME} {VERSION}")
+        self.status_version.setObjectName("statusText")
+        bh.addWidget(self.status_version)
+        outer.addWidget(bar)
+        self.printer_count = None
+        self.job_count = None
+        self.snack_timer = QTimer(self)
+        self.snack_timer.setSingleShot(True)
+        self.snack_timer.timeout.connect(self._message_done)
+
         self.group.idClicked.connect(self.show_tab)
         self.rail.buttons[start_tab].setChecked(True)
         self.show_tab(start_tab)
@@ -2450,9 +2501,7 @@ class MainWindow(QFrame):
         self.timer.timeout.connect(self._tick)
         self.timer.start(SETTINGS["refresh_secs"] * 1000)
 
-        self.snack_timer = QTimer(self)
-        self.snack_timer.setSingleShot(True)
-        self.snack_timer.timeout.connect(self.status.hide)
+        self._paint_status()
         self.refresh_cups()
 
     # CUPS service switch
@@ -2503,7 +2552,11 @@ class MainWindow(QFrame):
         changed = res["on"] != self.cups_on or res["web"] != self.web_on
         pages_changed = res["on"] != self.cups_on
         self.cups_on, self.web_on = res["on"], res["web"]
+        self.job_count = res.get("jobs") if res["on"] else None
+        if not res["on"]:
+            self.printer_count = None
         self._paint_cups()
+        self._paint_status()
         if changed:
             self.settings_page.refresh()
         if pages_changed:
@@ -2618,12 +2671,32 @@ class MainWindow(QFrame):
         self.show_tab(0)
 
     def say(self, text):
-        # Elide long messages so the tab bar never pushes them out of view.
-        self.status.setToolTip(text)
-        self.status.setText(self.status.fontMetrics().elidedText(
-            text, Qt.TextElideMode.ElideMiddle, 360))
-        self.status.show()
+        """Show a short message in the status bar for a few seconds."""
+        self.status_main.setToolTip(text)
+        self.status_main.set_full(text)
+        self.status_dot.hide()
         self.snack_timer.start(5000)
+
+    def _message_done(self):
+        self.snack_timer.stop()
+        self._paint_status()
+
+    def set_printer_count(self, n):
+        self.printer_count = n
+        self._paint_status()
+
+    def set_job_count(self, n):
+        self.job_count = n
+        self._paint_status()
+
+    def _paint_status(self):
+        if self.snack_timer.isActive():
+            return  # a message is showing; it gives way when its timer runs out
+        self.status_main.setToolTip("")
+        self.status_main.set_full(status_text(self.cups_on, self.printer_count, self.job_count))
+        color = T["text2"] if self.cups_on is None else T["ok_fg"] if self.cups_on else T["bad_fg"]
+        self.status_dot.setStyleSheet(f"background: {color}; border-radius: 4px;")
+        self.status_dot.show()
 
     # actions
     def do(self, cmd, ok, admin=False):

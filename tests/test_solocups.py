@@ -175,6 +175,55 @@ class NarrowTests(QtCase):
         w.close()
 
 
+class StatusTests(QtCase):
+    def test_status_text(self):
+        st = solocups.status_text
+        self.assertEqual(st(None, None, None), "Checking…")
+        self.assertEqual(st(False, 2, 0), "CUPS is off")
+        self.assertEqual(st(True, 1, 0), "CUPS running · 1 printer · 0 jobs")
+        self.assertEqual(st(True, 2, 3), "CUPS running · 2 printers · 3 jobs")
+        self.assertEqual(st(True, 0, 1), "CUPS running · 0 printers · 1 job")
+        self.assertEqual(st(True, None, None), "CUPS running")
+
+    def test_status_bar_shows_counts_and_version(self):
+        w = window()
+        w.printers_page.invalidate()
+        with mock.patch.object(solocups, "run_async", lambda fn, cb: cb(PRINTERS)):
+            w.show_tab(0)
+        w.set_job_count(3)
+        self.assertEqual(w.status_main.text(), "CUPS running · 2 printers · 3 jobs")
+        self.assertIn("2.1.0", w.status_version.text())
+
+    def test_message_shows_then_returns(self):
+        w = window()
+        w.say("Test page sent.")
+        self.assertEqual(w.status_main.text(), "Test page sent.")
+        w.snack_timer.timeout.emit()
+        self.assertTrue(w.status_main.text().startswith("CUPS running"))
+
+    def test_window_builds_when_results_come_back_at_once(self):
+        fake = {solocups.get_printers: PRINTERS, solocups.cups_state: {"on": True, "web": True, "jobs": 1}}
+        with mock.patch.object(solocups, "run_async", lambda fn, cb: cb(fake[fn])):
+            w = solocups.MainWindow()
+        self.assertEqual(w.status_main.text(), "CUPS running · 2 printers · 1 job")
+
+    def test_status_survives_resize(self):
+        w = window()
+        w.resize(900, 600)
+        w.show()
+        self.app.processEvents()
+        w.resize(800, 600)
+        self.app.processEvents()
+        self.assertTrue(w.status_main.text().startswith("CUPS running"))
+        w.close()
+
+    def test_cups_off_hides_stale_counts(self):
+        w = window()
+        w.set_job_count(3)
+        w._cups_checked({"on": False, "web": False})
+        self.assertEqual(w.status_main.text(), "CUPS is off")
+
+
 class ThemeTests(QtCase):
     def tearDown(self):
         solocups.set_theme("system")
