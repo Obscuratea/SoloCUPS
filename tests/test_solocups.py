@@ -99,6 +99,82 @@ class CupsCheckTests(QtCase):
         self.assertIsNone(w.cups_on)
 
 
+class RailTests(QtCase):
+    def test_rail_switches_pages(self):
+        w = window()
+        with mock.patch.object(solocups, "run_async"):
+            w.rail.buttons[1].click()
+        self.assertEqual(w.stack.currentIndex(), 1)
+        self.assertEqual([b.isChecked() for b in w.rail.buttons], [False, True, False, False])
+
+    def test_rail_goes_compact_when_narrow(self):
+        w = window()
+        w.resize(640, 600)
+        w.show()
+        self.app.processEvents()
+        self.assertTrue(all(b.compact for b in w.rail.buttons))
+        w.resize(900, 600)
+        self.app.processEvents()
+        self.assertFalse(any(b.compact for b in w.rail.buttons))
+        w.close()
+
+
+PRINTERS = {"error": None, "printers": [
+    {"name": "HP_LaserJet_M110w", "state": "Ready", "uri": "ipp://hp.local/ipp/print", "default": True,
+     "markers": [{"name": "black cartridge", "level": 72, "color": "#000000"}], "alerts": []},
+    {"name": "Epson_ET-2850", "state": "Printing", "uri": "usb://EPSON", "default": False,
+     "markers": [], "alerts": ["Paper low"]}]}
+QUEUE = {"jobs": [{"id": "HP_LaserJet_M110w-41", "printer": "HP_LaserJet_M110w", "user": "kingu",
+                   "kb": 220, "date": "Sat 05 Dec 2026 11:02:13 PM", "held": False}],
+         "history": [{"id": "HP_LaserJet_M110w-40", "printer": "HP_LaserJet_M110w", "user": "kingu",
+                      "kb": 88, "date": "Sat 05 Dec 2026 10:40:01 PM", "held": False}], "keep": True}
+
+
+class NarrowTests(QtCase):
+    """At the smallest window size (600px) every page has to fit: about 480px for its content."""
+
+    def shown(self, tab, data):
+        w = window()
+        w.stack.widget(tab).invalidate()  # the first refresh never came back in window()
+        with mock.patch.object(solocups, "run_async", lambda fn, cb: cb(data)):
+            w.show_tab(tab)
+        w.resize(600, 500)
+        w.show()
+        self.app.processEvents()
+        return w
+
+    def test_printers_page_fits(self):
+        w = self.shown(0, PRINTERS)
+        self.assertLessEqual(w.printers_page.widget().minimumSizeHint().width(), 480)
+        w.close()
+
+    def test_queue_page_fits(self):
+        w = self.shown(1, QUEUE)
+        self.assertLessEqual(w.queue_page.widget().minimumSizeHint().width(), 480)
+        w.close()
+
+    def test_job_title_visible(self):
+        w = self.shown(1, QUEUE)
+        titles = [l for l in w.queue_page.findChildren(solocups.ElidedLabel) if "job 41" in l._full]
+        self.assertGreater(titles[0].width(), 100)
+        w.close()
+
+    def test_small_buttons_stay_round(self):
+        # Qt draws square corners when the radius is more than half the height.
+        w = self.shown(1, QUEUE)
+        for b in w.findChildren(solocups.QPushButton):
+            if b.isVisible() and b.objectName() in ("tonal", "text", "danger"):
+                self.assertGreaterEqual(b.height(), 36, b.text() or b.toolTip())
+        w.close()
+
+    def test_no_focus_ring_at_start(self):
+        w = window()
+        w.show()
+        self.app.processEvents()
+        self.assertFalse(any(b.hasFocus() for b in w.rail.buttons))
+        w.close()
+
+
 class ThemeTests(QtCase):
     def tearDown(self):
         solocups.set_theme("system")

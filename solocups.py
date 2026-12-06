@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout,
+    QGraphicsDropShadowEffect, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout,
     QWidget,
 )
 
@@ -708,7 +708,7 @@ QSS_TEMPLATE = """
 }
 QFrame#root, QDialog, QMessageBox { background: @bg@; }
 QFrame#shell { background: transparent; }
-QFrame#header, QFrame#tabbar, QFrame#panel { background: @bg@; border: none; }
+QFrame#header, QFrame#panel { background: @bg@; border: none; }
 QFrame#card, QFrame#empty { background: transparent; border: none; }  /* Card paints these */
 
 QLabel { background: transparent; }
@@ -719,6 +719,8 @@ QLabel#cardTitle { font-size: 15px; font-weight: 600; }
 QLabel#emptyTitle { font-size: 20px; font-weight: 600; }
 QLabel#muted { color: @muted@; }
 QLabel#eyebrow { color: @muted@; font-size: 11px; font-weight: 600; }
+QLabel#section { color: @text@; font-size: 11px; font-weight: 650; }
+QFrame#rail { border: none; }
 QLabel#snack { background: @snack_bg@; color: @snack_fg@; padding: 7px 14px; border-radius: 14px; font-size: 12px; }
 
 /* Buttons: gradient accent (default), soft grey, text, danger, tab pill */
@@ -758,14 +760,6 @@ QPushButton#danger:focus { border: 2px solid @error@; }
 QPushButton#tonal:disabled, QPushButton#text:disabled, QPushButton#danger:disabled {
     background: transparent; color: @text/97@;
 }
-
-QPushButton#tab {
-    background: transparent; color: @muted@; font-size: 13px; font-weight: 600;
-    border: 2px solid transparent; border-radius: 17px; padding: 0 18px;
-}
-QPushButton#tab:hover { background: @tab_hover@; color: @text@; }
-QPushButton#tab:checked { background: @container@; color: @text@; }
-QPushButton#tab:focus { border: 2px solid @primary@; }
 
 QMessageBox QPushButton { min-width: 72px; min-height: 34px; }
 
@@ -904,9 +898,8 @@ def icon(name, color, size=18, filled=False):
 def icon_colors(kind):
     """Icon colour for a button style: (normal, checked, disabled)."""
     normal = {None: T["on_primary"], "tonal": T["on_tonal"], "text": T["accent_text"],
-              "danger": T["error"], "tab": T["muted"]}[kind]
-    checked = T["text"] if kind == "tab" else normal
-    return normal, checked, T["disabled_icon"]
+              "danger": T["error"]}[kind]
+    return normal, normal, T["disabled_icon"]
 
 
 # --- Small widgets ----------------------------------------------------------
@@ -947,7 +940,7 @@ def clear(layout):
 
 
 def button(text, kind=None, on_click=None, height=40, icon_name=None):
-    """kind: None (filled), 'tonal', 'text', 'danger' or 'tab'."""
+    """kind: None (filled), 'tonal', 'text' or 'danger'."""
     b = QPushButton(f"  {text}" if icon_name and text else text)  # spaces give the icon breathing room
     if icon_name:
         normal, checked, disabled = icon_colors(kind)
@@ -968,6 +961,16 @@ def button(text, kind=None, on_click=None, height=40, icon_name=None):
     return b
 
 
+def set_icon_only(b, on):
+    """Show just a button's icon (its text moves to the tooltip), for narrow windows."""
+    if not b.property("full_text"):
+        b.setProperty("full_text", b.text().strip())
+    text = b.property("full_text")
+    b.setText("" if on else f"  {text}")
+    b.setToolTip(text if on else b.toolTip() if b.toolTip() != text else "")
+    b.setStyleSheet("padding: 0; min-width: 36px; max-width: 36px;" if on else "")
+
+
 def chip_style(fg, bg):
     """A small pill tag: tinted fill, no outline."""
     return (f"color: {fg}; background: {bg}; border-radius: 10px; padding: 3px 10px; "
@@ -981,11 +984,27 @@ def chip(text, fg, bg):
     return label
 
 
-RADIUS = 16
+RADIUS = 20
+
+
+def soft_shadow(widget):
+    """Vox's raised look: a gentle shadow under a card. Plain Qt, so it works on any desktop."""
+    shadow = QGraphicsDropShadowEffect(widget)
+    shadow.setBlurRadius(18)
+    shadow.setOffset(0, 6)
+    color = QColor(T["shadow"])
+    color.setAlpha(115 if QColor(T["bg"]).lightnessF() < 0.5 else 30)
+    shadow.setColor(color)
+    widget.setGraphicsEffect(shadow)
 
 
 class Card(QFrame):
-    """A soft rounded card: raised fill with a faint outline (QSS can't fill and outline this cleanly)."""
+    """A soft rounded card: raised fill with a faint outline (QSS can't fill and outline this cleanly)
+    and a gentle shadow."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        soft_shadow(self)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -1076,6 +1095,116 @@ class AppMark(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.renderer.render(p, QRectF(self.rect()))
+
+
+class NavButton(QAbstractButton):
+    """A page button in the rail: icon over a small label, a soft tint when it's the open page.
+    Compact drops the label for narrow windows."""
+
+    def __init__(self, icon_name, label):
+        super().__init__()
+        self.icon_name = icon_name
+        self.label = label
+        self.compact = False
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setToolTip(label)
+        self.setAccessibleName(label)
+        self.set_compact(False)
+
+    def set_compact(self, compact):
+        self.compact = compact
+        self.setFixedSize(48 if compact else 68, 44 if compact else 58)
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        on = self.isChecked()
+        if on or self.underMouse():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T["container"] if on else T["tab_hover"]))
+            p.drawRoundedRect(r, 12, 12)
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(T["primary"]), 2))
+            p.drawRoundedRect(r, 12, 12)
+        color = T["accent_text"] if on else T["muted"]
+        size = 20
+        top = (self.height() - size) / 2 if self.compact else 9
+        p.drawPixmap(QRectF((self.width() - size) / 2, top, size, size).toRect(), icon(self.icon_name, color, size))
+        if not self.compact:
+            font = p.font()
+            font.setPixelSize(11)
+            font.setWeight(QFont.Weight.DemiBold if on else QFont.Weight.Medium)
+            p.setFont(font)
+            p.setPen(QColor(T["text"] if on else T["muted"]))
+            p.drawText(QRectF(0, top + size + 3, self.width(), 16),
+                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self.label)
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+
+class Rail(QFrame):
+    """The strip down the left of the window: the cup, the pages, Settings at the bottom."""
+
+    PAGES = (("printer", "Printers"), ("list", "Queue"), ("plus", "Add"), ("settings-2", "Settings"))
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("rail")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(8, 14, 8, 12)
+        v.setSpacing(6)
+        v.addWidget(AppMark(44), alignment=Qt.AlignmentFlag.AlignHCenter)
+        v.addSpacing(12)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons = []
+        for i, (icon_name, label) in enumerate(self.PAGES):
+            if i == len(self.PAGES) - 1:
+                v.addStretch(1)
+            b = NavButton(icon_name, label)
+            self.group.addButton(b, i)
+            self.buttons.append(b)
+            v.addWidget(b, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+    def set_compact(self, compact):
+        if compact != self.buttons[0].compact:
+            for b in self.buttons:
+                b.set_compact(compact)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(T["rail"]))
+        p.fillRect(QRectF(self.width() - 1, 0, 1, self.height()), QColor(T["border"]))
+
+
+def section(title, hint="", on_add=None):
+    """A page section heading the Vox way: spaced capitals, a muted hint, an optional + button."""
+    row = QHBoxLayout()
+    row.setContentsMargins(4, 4, 0, 2)
+    row.setSpacing(10)
+    label = eyebrow(title)
+    label.setObjectName("section")
+    row.addWidget(label)
+    note = QLabel(hint)
+    note.setObjectName("muted")
+    row.addWidget(note, 1)
+    if on_add:
+        b = icon_button("plus", "Add a printer", on_add, 28)
+        b.setIconSize(QSize(14, 14))
+        b.setStyleSheet("padding: 0; border-radius: 10px;")  # the usual 18px is over half its height
+        row.addWidget(b)
+    return row
 
 
 class Dropdown(QComboBox):
@@ -1335,10 +1464,15 @@ class PrinterCard(Card):
         actions = QHBoxLayout()
         actions.setSpacing(8)
         actions.addSpacing(64)  # lines the buttons up with the text above
-        actions.addWidget(button("Test page", "tonal", lambda: app.print_test(name), 36, "file-text"))
-        actions.addWidget(button("Print file", "tonal", lambda: app.print_file(name), 36, "file-up"))
-        actions.addWidget(button("Options", "tonal", lambda: app.edit_options(name, p["uri"]), 36,
-                                 "sliders-horizontal"))
+        self.indent = actions.itemAt(actions.count() - 1).spacerItem()
+        self.actions = actions
+        self.tools = [
+            button("Test page", "tonal", lambda: app.print_test(name), 36, "file-text"),
+            button("Print file", "tonal", lambda: app.print_file(name), 36, "file-up"),
+            button("Options", "tonal", lambda: app.edit_options(name, p["uri"]), 36, "sliders-horizontal"),
+        ]
+        for b in self.tools:
+            actions.addWidget(b)
         if p["default"]:
             actions.addWidget(default_badge())
         else:
@@ -1348,6 +1482,13 @@ class PrinterCard(Card):
         actions.addWidget(button("Remove", "danger", lambda: app.remove_printer(name), 36, "trash-2"))
         v.addLayout(actions)
 
+    def set_narrow(self, narrow):
+        for b in self.tools:
+            set_icon_only(b, narrow)
+        # Narrow windows also let the buttons start under the badge.
+        self.indent.changeSize(0 if narrow else 64, 0)
+        self.actions.invalidate()
+
 
 # --- Pages ------------------------------------------------------------------
 
@@ -1356,8 +1497,19 @@ class PrintersPage(ScrollPage):
         super().__init__()
         self.app = app
 
+    NARROW = 720  # below this the card buttons show only their icons
+
     def refresh(self):
         self.start(get_printers, self._render)
+
+    def _fit(self):
+        narrow = self.viewport().width() < self.NARROW
+        for card in self.findChildren(PrinterCard):
+            card.set_narrow(narrow)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
 
     def _render(self, res):
         if isinstance(res, Exception):
@@ -1374,8 +1526,11 @@ class PrintersPage(ScrollPage):
                 "for your USB or Wi-Fi printer.",
                 "Add Printer", self.app.go_add))
         else:
+            n = len(res["printers"])
+            self.v.addLayout(section("Printers", f"{n} added", self.app.go_add))
             for p in res["printers"]:
                 self.v.addWidget(PrinterCard(p, self.app))
+            self._fit()
 
 
 class QueuePage(ScrollPage):
@@ -1393,6 +1548,7 @@ class QueuePage(ScrollPage):
             return
         clear(self.v)
         jobs = q["jobs"]
+        self.v.addLayout(section("Queue", f"{len(jobs)} printing" if jobs else "nothing printing"))
         if not jobs:
             self.v.addWidget(EmptyCard(
                 "Nothing is printing",
@@ -1416,14 +1572,13 @@ class QueuePage(ScrollPage):
         number = j["id"].rsplit("-", 1)[1]
         row = QHBoxLayout()
         row.setSpacing(8)
-        name = QLabel(f"{j['printer'].replace('_', ' ')}, job {number}")
+        name = ElidedLabel(f"{j['printer'].replace('_', ' ')}, job {number}")
         name.setObjectName("cardTitle")
-        row.addWidget(name)
+        row.addWidget(name, 1)  # an elided label takes no room unless given the stretch
         if j["held"]:
             row.addWidget(chip("On hold", T["alert_fg"], T["alert_bg"]))
-        row.addStretch()
         col.addLayout(row)
-        meta = QLabel(f"{j['user']}, {j['kb']} KB, {j['date']}")
+        meta = ElidedLabel(f"{j['user']}, {j['kb']} KB, {j['date']}")
         meta.setObjectName("muted")
         col.addWidget(meta)
         h.addLayout(col, 1)
@@ -1470,15 +1625,15 @@ class QueuePage(ScrollPage):
             col = QVBoxLayout()
             col.setSpacing(0)
             number = j["id"].rsplit("-", 1)[1]
-            t = QLabel(f"{j['printer'].replace('_', ' ')}, job {number}")
+            t = ElidedLabel(f"{j['printer'].replace('_', ' ')}, job {number}")
             t.setObjectName("cardTitle")
             col.addWidget(t)
-            meta = QLabel(f"{j['user']}, {j['kb']} KB, {j['date']}")
+            meta = ElidedLabel(f"{j['user']}, {j['kb']} KB, {j['date']}")
             meta.setObjectName("muted")
             col.addWidget(meta)
             h.addLayout(col, 1)
             h.addWidget(button("Reprint", "tonal",
-                               lambda _=False, jid=j["id"]: self.app.reprint_job(jid), 32,
+                               lambda _=False, jid=j["id"]: self.app.reprint_job(jid), 36,
                                "rotate-ccw"))
             self.v.addWidget(card)
 
@@ -1539,7 +1694,7 @@ class OptionsDialog(QDialog):
         self.uri_label.setWordWrap(True)
         self.uri_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row.addWidget(self.uri_label, 1)
-        self.copy_btn = button("Copy", "tonal", self._copy, 32, "copy")
+        self.copy_btn = button("Copy", "tonal", self._copy, 36, "copy")
         self.copy_btn.setEnabled(bool(uri))
         row.addWidget(self.copy_btn)
         dv.addLayout(row)
@@ -2204,20 +2359,31 @@ class MainWindow(QFrame):
     def __init__(self, start_tab=0):
         super().__init__()
         self.setObjectName("root")
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setWindowTitle(APP_NAME)
         # Tall enough that the Add Printer form fits without scrolling,
         # but never taller than the screen.
         screen = QApplication.primaryScreen()
         avail = screen.availableGeometry().height() if screen else 800
         self.resize(920, min(780, avail - 60))
-        self.setMinimumSize(760, 520)
+        self.setMinimumSize(600, 480)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        outer.addLayout(body, 1)
+
+        # The rail down the left, like Vox: pages at the top, Settings at the bottom.
+        self.rail = Rail()
+        self.group = self.rail.group
+        body.addWidget(self.rail)
+
         shell = QFrame()
         shell.setObjectName("shell")
-        outer.addWidget(shell)
-
+        body.addWidget(shell, 1)
         v = QVBoxLayout(shell)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
@@ -2226,23 +2392,23 @@ class MainWindow(QFrame):
         header = QFrame()
         header.setObjectName("header")
         hh = QHBoxLayout(header)
-        hh.setContentsMargins(24, 18, 24, 18)
-        hh.setSpacing(16)
-        hh.addWidget(AppMark(52))
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        text.addWidget(eyebrow("Printer center"))
+        hh.setContentsMargins(24, 16, 24, 6)
+        hh.setSpacing(12)
         title = QLabel(APP_NAME)
         title.setObjectName("title")
-        text.addWidget(title)
-        hh.addLayout(text, 1)
+        hh.addWidget(title)
+        hh.addStretch(1)
+        self.status = QLabel("")
+        self.status.setObjectName("snack")
+        self.status.hide()
+        hh.addWidget(self.status)
 
         self.web_on = False
-        self.web_btn = icon_button("globe", "Open the CUPS web interface", self.open_web)
-        self.help_btn = icon_button("circle-help", "Open CUPS help", self.open_help)
+        self.web_btn = icon_button("globe", "Open the CUPS web interface", self.open_web, 38)
+        self.help_btn = icon_button("circle-help", "Open CUPS help", self.open_help, 38)
         hh.addWidget(self.web_btn)
         hh.addWidget(self.help_btn)
-        hh.addSpacing(8)
+        hh.addSpacing(4)
 
         self.cups_on = None      # None until the first check finishes
         self.cups_busy = False
@@ -2258,34 +2424,11 @@ class MainWindow(QFrame):
         self._paint_cups()
         v.addWidget(header)
 
-        # Tabs: soft pills, the current one filled
-        tab_bar = QFrame()
-        tab_bar.setObjectName("tabbar")
-        tabs = QHBoxLayout(tab_bar)
-        tabs.setContentsMargins(24, 0, 24, 8)
-        tabs.setSpacing(6)
-        self.group = QButtonGroup(self)
-        self.group.setExclusive(True)
-        self.tab_buttons = []
-        tab_defs = ("My Printers", "Print Queue", "Add Printer", "Settings")
-        for i, label in enumerate(tab_defs):
-            b = button(label, "tab", height=36)
-            b.setCheckable(True)
-            self.group.addButton(b, i)
-            self.tab_buttons.append(b)
-            tabs.addWidget(b)
-        tabs.addStretch()
-        self.status = QLabel("")
-        self.status.setObjectName("snack")
-        self.status.hide()
-        tabs.addWidget(self.status)
-        v.addWidget(tab_bar)
-
         # Pages
         panel = QFrame()
         panel.setObjectName("panel")
         pv = QVBoxLayout(panel)
-        pv.setContentsMargins(10, 10, 10, 10)
+        pv.setContentsMargins(10, 0, 10, 0)
         self.stack = QStackedWidget()
         self.printers_page = PrintersPage(self)
         self.queue_page = QueuePage(self)
@@ -2299,7 +2442,7 @@ class MainWindow(QFrame):
         v.addWidget(panel, 1)
 
         self.group.idClicked.connect(self.show_tab)
-        self.tab_buttons[start_tab].setChecked(True)
+        self.rail.buttons[start_tab].setChecked(True)
         self.show_tab(start_tab)
 
         # Keep printer state and the queue fresh.
@@ -2434,10 +2577,20 @@ class MainWindow(QFrame):
         if self.stack.currentIndex() in (0, 1):
             self.stack.currentWidget().refresh()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.rail.set_compact(self.width() < 760)
+
+    def showEvent(self, event):
+        # Qt hands focus to the first button when the window opens, which draws its focus ring
+        # as if someone had pressed Tab. Keep it on the window until they do.
+        super().showEvent(event)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+
     # navigation
     def show_tab(self, i):
         self.stack.setCurrentIndex(i)
-        self.tab_buttons[i].setChecked(True)
+        self.rail.buttons[i].setChecked(True)
         self.stack.currentWidget().refresh()
 
     def change_theme(self, key):
