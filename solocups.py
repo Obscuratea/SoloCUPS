@@ -50,10 +50,17 @@ AUTH_ERRORS = re.compile(
 )
 
 
+# CUPS tools translate their output; parsing it needs English. A new session with no
+# stdin keeps a tool that wants a password from waiting on the terminal SoloCUPS was
+# started from.
+CMD_ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
 def run(cmd, admin=False, timeout=60):
     """Run a command. If it needs admin rights, retry once through pkexec."""
     def go(c):
-        return subprocess.run(c, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(c, capture_output=True, text=True, timeout=timeout, env=CMD_ENV,
+                              stdin=subprocess.DEVNULL, start_new_session=True)
 
     result = go(cmd)
     if admin and result.returncode != 0 and AUTH_ERRORS.search(result.stderr or ""):
