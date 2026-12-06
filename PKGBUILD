@@ -14,7 +14,7 @@ provides=('solocup')
 conflicts=('solocup')
 replaces=('solocup')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')  # fill in with updpkgsums once the v2.1.0 tag is pushed
+sha256sums=('e274f40446030960013207f0f4a41d5023b0ee1f8cd3603beb263ff8de0c2ce9')
 
 package() {
   cd "SoloCUPS-$pkgver"
