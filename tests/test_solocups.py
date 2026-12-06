@@ -32,5 +32,72 @@ class RunTests(unittest.TestCase):
         self.assertEqual(second.kwargs["env"]["LC_ALL"], "C.UTF-8")
 
 
+class QtCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+        solocups._bridge = solocups._bridge or solocups.Bridge()
+        if not solocups.T:
+            solocups.set_theme("system")
+
+
+class RefreshTests(QtCase):
+    def test_refresh_skips_while_busy(self):
+        page = solocups.ScrollPage()
+        with mock.patch.object(solocups, "run_async") as ra:
+            page.start(lambda: 1, lambda r: None)
+            page.start(lambda: 1, lambda r: None)
+        self.assertEqual(ra.call_count, 1)
+
+    def test_stale_result_dropped(self):
+        page = solocups.ScrollPage()
+        got = []
+        with mock.patch.object(solocups, "run_async") as ra:
+            page.start(lambda: 1, got.append)
+        page.invalidate()
+        ra.call_args.args[1]("old")
+        self.assertEqual(got, [])
+
+    def test_fresh_result_rendered_and_page_freed(self):
+        page = solocups.ScrollPage()
+        got = []
+        with mock.patch.object(solocups, "run_async") as ra:
+            page.start(lambda: 1, got.append)
+            ra.call_args.args[1]("new")
+            page.start(lambda: 1, got.append)
+        self.assertEqual(got, ["new"])
+        self.assertEqual(ra.call_count, 2)
+
+
+def window():
+    """A main window whose first CUPS check has come back (CUPS on); no real commands run."""
+    with mock.patch.object(solocups, "run_async") as ra:
+        w = solocups.MainWindow()
+        for call in ra.call_args_list:
+            if call.args[0] is solocups.cups_state:
+                call.args[1]({"on": True, "web": True})
+    return w
+
+
+class CupsCheckTests(QtCase):
+    def test_cups_check_skips_while_busy(self):
+        w = window()
+        with mock.patch.object(solocups, "run_async") as ra:
+            w.refresh_cups()
+            w.refresh_cups()
+        self.assertEqual(ra.call_count, 1)
+
+    def test_cups_check_after_toggle_drops_older_result(self):
+        w = window()
+        with mock.patch.object(solocups, "run_async") as ra:
+            w.refresh_cups()
+            old = ra.call_args.args[1]
+            w.toggle_cups(True)
+            ra.call_args.args[1](done())  # the toggle finished
+        old({"on": False, "web": False})  # a check from before the toggle lands late
+        self.assertIsNone(w.cups_on)
+
+
 if __name__ == "__main__":
     unittest.main()

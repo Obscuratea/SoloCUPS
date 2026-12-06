@@ -1210,6 +1210,30 @@ class ScrollPage(QScrollArea):
         self.v.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.setWidget(body)
         self._last = None
+        self._busy = False
+        self._gen = 0
+
+    def start(self, fn, render):
+        """Run fn in the background and hand its result to render. Skipped while the last one is
+        still running (a slow printer can take longer than the refresh interval); a result from
+        before invalidate() is dropped, so it can't replace a newer one."""
+        if self._busy:
+            return
+        self._busy = True
+        gen = self._gen
+
+        def finished(result):
+            if gen != self._gen:
+                return
+            self._busy = False
+            render(result)
+        run_async(fn, finished)
+
+    def invalidate(self):
+        """Forget the last result, so the next one is drawn even if it looks the same."""
+        self._last = None
+        self._gen += 1
+        self._busy = False
 
     def unchanged(self, data):
         """True if data matches the last render (avoids needless rebuilds)."""
@@ -1321,7 +1345,7 @@ class PrintersPage(ScrollPage):
         self.app = app
 
     def refresh(self):
-        run_async(get_printers, self._render)
+        self.start(get_printers, self._render)
 
     def _render(self, res):
         if isinstance(res, Exception):
@@ -1348,7 +1372,7 @@ class QueuePage(ScrollPage):
         self.app = app
 
     def refresh(self):
-        run_async(get_queue, self._render)
+        self.start(get_queue, self._render)
 
     def _render(self, q):
         if isinstance(q, Exception):
@@ -2210,6 +2234,8 @@ class MainWindow(QFrame):
 
         self.cups_on = None      # None until the first check finishes
         self.cups_busy = False
+        self._cups_checking = False
+        self._cups_gen = 0
         self.cups_chip = QLabel("")
         self.cups_chip.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         hh.addWidget(self.cups_chip, alignment=Qt.AlignmentFlag.AlignVCenter)
@@ -2301,7 +2327,18 @@ class MainWindow(QFrame):
         self._paint_web_buttons()
 
     def refresh_cups(self):
-        run_async(cups_state, self._cups_checked)
+        # Same rule as the pages (ScrollPage.start): one check at a time, and a check from
+        # before the switch was flipped is ignored.
+        if self._cups_checking:
+            return
+        self._cups_checking = True
+        gen = self._cups_gen
+
+        def finished(res):
+            if gen == self._cups_gen:
+                self._cups_checking = False
+                self._cups_checked(res)
+        run_async(cups_state, finished)
 
     def _cups_checked(self, res):
         if self.cups_busy:
@@ -2356,6 +2393,8 @@ class MainWindow(QFrame):
                 QMessageBox.warning(self, APP_NAME, error_text(r))
             else:
                 self.say("Web interface is on." if on else "Web interface is off.")
+            self._cups_gen += 1
+            self._cups_checking = False
             self.refresh_cups()
         run_async(lambda: run(["cupsctl", "WebInterface=" + ("yes" if on else "no")],
                               admin=True), done)
@@ -2366,6 +2405,8 @@ class MainWindow(QFrame):
 
         def done(r):
             self.cups_busy = False
+            self._cups_gen += 1          # what CUPS said before the switch is out of date
+            self._cups_checking = False
             if isinstance(r, Exception) or r.returncode != 0:
                 QMessageBox.warning(self, APP_NAME, error_text(r))
             else:
@@ -2377,7 +2418,7 @@ class MainWindow(QFrame):
 
     def _refresh_pages(self):
         for page in (self.printers_page, self.queue_page):
-            page._last = None
+            page.invalidate()
         if self.stack.currentIndex() in (0, 1):
             self.stack.currentWidget().refresh()
 
@@ -2408,7 +2449,7 @@ class MainWindow(QFrame):
 
     def _printer_added(self):
         self.say("Printer added.")
-        self.printers_page._last = None
+        self.printers_page.invalidate()
         self.show_tab(0)
 
     def say(self, text):
@@ -2427,7 +2468,7 @@ class MainWindow(QFrame):
             else:
                 self.say(ok)
             for page in (self.printers_page, self.queue_page):
-                page._last = None
+                page.invalidate()
             self.stack.currentWidget().refresh()
         run_async(cmd if callable(cmd) else lambda: run(cmd, admin=admin), done)
 
